@@ -1,0 +1,22 @@
+{
+	"name": "OSDF Analysis Dev Container",
+	"build": {
+		"dockerfile": "../Dockerfile",
+		"context": ".."
+	},
+	"customizations": {
+		"vscode": {
+			"settings": {
+				"python.defaultInterpreterPath": "/usr/local/bin/python"
+			},
+			"extensions": [
+				"ms-python.python",
+				"ms-python.debugpy"
+			]
+		}
+	},
+	"remoteEnv": {
+		"OPENAI_API_KEY": "${localEnv:OPENAI_API_KEY}"
+	},
+	"runEnvFile": ".env"
+}

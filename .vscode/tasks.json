@@ -1,0 +1,14 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run Analysis",
+			"type": "shell",
+			"command": "/Users/bbockelm/projects/osdf-xfer-analysis/.venv/bin/python analysis/analyze_failures.py",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		}
+	]
+}
