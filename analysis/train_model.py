@@ -299,18 +299,24 @@ def analyze_failures(data_input):
     features_predictive = [f for f in features_predictive if f in df.columns]
     features_diagnostic = [f for f in features_diagnostic if f in df.columns]
 
-    target = 'AttemptSuccess'
+    # Define Target
+    # 0: Failure (Operator/Other)
+    # 1: Success
+    # 2: User Error (404)
     
-    if target not in df.columns:
-        print("Target column 'AttemptSuccess' not found.")
-        return
+    def get_target_class(row):
+        if row['AttemptSuccess'] == 1:
+            return 1
+        
+        # Check for 404 in error message
+        error_msg = str(row.get('TransferError', '')).lower()
+        if '404' in error_msg or 'not found' in error_msg:
+            return 2
+            
+        return 0
 
-    # Drop rows with missing target
-    df = df.dropna(subset=[target])
-
-    # Convert target to int
-    df[target] = df[target].astype(int)
-    y = df[target]
+    df['TargetClass'] = df.apply(get_target_class, axis=1)
+    y = df['TargetClass']
     
     print(f"Target distribution:\n{y.value_counts()}")
     

@@ -230,8 +230,10 @@ Below are the specific attribute values (and combinations) that are most strongl
 ### Model Performance
 - **Predictive Model Accuracy (Pre-transfer)**: {stats.get('pred_accuracy', 'N/A')}
 - **Diagnostic Model Accuracy**: {stats['model_accuracy']:.2f}
-- **Precision (Failures)**: {report_dict['0']['precision']:.2f}
-- **Recall (Failures)**: {report_dict['0']['recall']:.2f}
+- **Precision (Failures)**: {report_dict.get('0', {}).get('precision', 'N/A')}
+- **Recall (Failures)**: {report_dict.get('0', {}).get('recall', 'N/A')}
+- **Precision (User Errors)**: {report_dict.get('2', {}).get('precision', 'N/A')}
+- **Recall (User Errors)**: {report_dict.get('2', {}).get('recall', 'N/A')}
 """
 
     # Identify top 3 failing entities for summary
@@ -776,6 +778,8 @@ def main():
         # Calculate Accuracy on Test Set
         accuracy = clf.score(X_test, y_test)
         y_pred = clf.predict(X_test)
+        # Handle multi-class classification report
+        # 0: Failure, 1: Success, 2: User Error
         report_dict = classification_report(y_test, y_pred, output_dict=True)
         
         # Predictive Model Stats
