@@ -107,6 +107,11 @@ These are the components with the highest failure rates (minimum 100 attempts).
 Focus on these as they indicate systemic issues rather than just high volume.
 **Prioritize discussing hotspots that have BOTH high failure rates AND high transfer volumes.**
 
+Here's some advice on specific errors:
+- DNS errors are never a problem with the endpoint unless they are present across 6 or more sites and affecting a high volume of transfers. In such cases, suggest checking DNS resolution at the endpoint side.
+  Otherwise, they are going to be a misconfiguration of the source site.
+- 404 errors are almost always due to user misconfiguration (wrong path) or files that do not exist. They are not operator-fixable unless there is a massive volume of 404s across many sites/endpoints, indicating a systemic issue.
+
 **Top Failing Endpoints (by Rate):**
 """
     for item, data in failure_rates['endpoints'].items():
@@ -699,7 +704,19 @@ def main():
     print("Running model analysis on 24h data...")
     shap_plots = {}
     try:
-        clf, X_train, X_test, y_train, y_test, feature_names, le_dict = analyze_failures(df_24h)
+        # clf, X_train, X_test, y_train, y_test, feature_names, le_dict = analyze_failures(df_24h)
+        results = analyze_failures(df_24h)
+        
+        # Use Diagnostic Model for Insights/SHAP
+        diag = results['diagnostic']
+        clf = diag['model']
+        X_train = diag['X_train']
+        X_test = diag['X_test']
+        feature_names = diag['features']
+        
+        y_train = results['y_train']
+        y_test = results['y_test']
+        le_dict = results['le_dict']
         
         # Get Feature Importance
         importances = clf.feature_importances_
@@ -711,8 +728,14 @@ def main():
         y_pred = clf.predict(X_test)
         report_dict = classification_report(y_test, y_pred, output_dict=True)
         
+        # Predictive Model Stats
+        pred = results['predictive']
+        pred_acc = pred['model'].score(pred['X_test'], y_test)
+        print(f"Predictive Model Accuracy: {pred_acc:.2f}")
+        
         # Get Model Insights (Risky Attributes)
         model_insights = get_model_insights(df_24h, feature_ranking)
+        model_insights += f"\n\n**Predictive Model Accuracy (Pre-transfer features only):** {pred_acc:.2%}"
         
         # Generate SHAP plots
         # shap_plots = generate_shap_plots(clf, X_train, feature_names, failed_df)

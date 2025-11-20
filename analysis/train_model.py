@@ -146,69 +146,147 @@ def analyze_failures(data_input):
 
     # 3. Sliding Window Features (Activity Levels)
     if 'TransferStartTime' in df.columns:
-        # Create a time series of activity
-        # We need to aggregate by minute
-        
-        # Create a copy for resampling
+        # Global Activity (existing)
         activity_df = df[['TransferStartTime', 'TransferFileBytes']].copy()
         activity_df['Count'] = 1
         activity_df.set_index('TransferStartTime', inplace=True)
-        
-        # Resample to 1 minute
-        # sum() for bytes, count() for transfers
         resampled = activity_df.resample('1min').agg({'TransferFileBytes': 'sum', 'Count': 'count'})
-        
-        # Calculate rolling windows (prior to current minute)
-        # We shift by 1 so that the current minute's activity doesn't predict itself (strictly speaking)
-        # or we can include it if we consider "current system load". 
-        # The prompt says "prior 5, 10, 60 minutes".
         
         windows = [5, 10, 60]
         for w in windows:
-            # Rolling sum of counts
             resampled[f'TransfersStarted_Last{w}Min'] = resampled['Count'].rolling(window=w, min_periods=1).sum().shift(1).fillna(0)
-            # Rolling sum of bytes
             resampled[f'TransferBytes_Last{w}Min'] = resampled['TransferFileBytes'].rolling(window=w, min_periods=1).sum().shift(1).fillna(0)
             
-        # Reset index to merge back
         resampled.reset_index(inplace=True)
-        
-        # To merge, we need to round the TransferStartTime in the original df to the minute
         df['TransferStartMinute'] = df['TransferStartTime'].dt.floor('1min')
-        
-        # Merge
         df = pd.merge(df, resampled, left_on='TransferStartMinute', right_on='TransferStartTime', how='left', suffixes=('', '_agg'))
         
-        # Fill NaNs (for times with no prior history in the window)
         for w in windows:
             df[f'TransfersStarted_Last{w}Min'] = df[f'TransfersStarted_Last{w}Min'].fillna(0)
             df[f'TransferBytes_Last{w}Min'] = df[f'TransferBytes_Last{w}Min'].fillna(0)
 
+        # Per-Entity Sliding Windows (New)
+        # Entities: MachineAttrGLIDEIN_Site, Endpoint
+        # We use closed='left' to ensure we only look at PAST data, not current row.
+        
+        # Prepare a temp DF for calculation
+        calc_df = df.copy()
+        # Drop NaT in TransferStartTime to avoid rolling error
+        calc_df = calc_df.dropna(subset=['TransferStartTime'])
+        
+        calc_df['Success'] = calc_df['AttemptSuccess'].fillna(0).astype(int)
+        calc_df['Failure'] = 1 - calc_df['Success']
+        
+        # Ensure sorted by time for rolling
+        calc_df = calc_df.sort_values('TransferStartTime')
+        
+        # We need to handle the merge back. Since (Entity, Time) might not be unique,
+        # but the value should be identical for duplicates (since they share the same "past"),
+        # we can drop duplicates in the result before merging.
+        
+        entities = ['MachineAttrGLIDEIN_Site', 'Endpoint']
+        # Map column names to shorter prefixes
+        entity_prefixes = {'MachineAttrGLIDEIN_Site': 'Site', 'Endpoint': 'Endpoint'}
+        
+        for entity in entities:
+            if entity not in df.columns:
+                continue
+                
+            prefix = entity_prefixes.get(entity, entity)
+            
+            # Set index to time for rolling
+            # We filter to only necessary columns to speed up
+            temp = calc_df[[entity, 'TransferStartTime', 'Success', 'Failure']].copy()
+            temp = temp.set_index('TransferStartTime').sort_index()
+            
+            # Group by entity
+            grouped = temp.groupby(entity)
+            
+            for w in [10, 60]:
+                w_str = f'{w}min'
+                
+                # Calculate rolling sums
+                # closed='left' excludes the current time point
+                try:
+                    rolled = grouped[['Success', 'Failure']].rolling(w_str, closed='left').sum()
+                except ValueError as e:
+                    # Fallback for older pandas or if closed='left' issues
+                    # Shift manually? No, time-aware shift is hard.
+                    # Assume standard rolling (inclusive) and subtract self?
+                    # But self is 0 or 1.
+                    # If we use closed='left', it's cleaner.
+                    # If it fails, we skip.
+                    print(f"Warning: Could not calculate rolling window for {entity} {w}min: {e}")
+                    continue
+                
+                # rolled index is (Entity, TransferStartTime)
+                # Rename columns
+                rolled.columns = [f'{prefix}_Success_Last{w}Min', f'{prefix}_Fail_Last{w}Min']
+                
+                # Reset index to make it mergeable
+                rolled = rolled.reset_index()
+                
+                # Drop duplicates to avoid cartesian product on merge if multiple events at same time
+                # (They have same rolling value)
+                rolled = rolled.drop_duplicates(subset=[entity, 'TransferStartTime'])
+                
+                # Merge back to main df
+                # We merge on Entity and TransferStartTime
+                df = pd.merge(df, rolled, on=[entity, 'TransferStartTime'], how='left')
+                
+                # Fill NaNs (start of window) with 0
+                df[f'{prefix}_Success_Last{w}Min'] = df[f'{prefix}_Success_Last{w}Min'].fillna(0)
+                df[f'{prefix}_Fail_Last{w}Min'] = df[f'{prefix}_Fail_Last{w}Min'].fillna(0)
+
     # Encode categorical variables
     le_dict = {}
-    features = []
-    for col in categorical_cols:
-        if col in df.columns:
-            le = LabelEncoder()
-            # Convert to string to ensure consistency
-            df[col + '_encoded'] = le.fit_transform(df[col].astype(str))
-            features.append(col + '_encoded')
-            le_dict[col] = le
+    # Base features (categorical)
+    base_categorical = [c for c in categorical_cols if c in df.columns]
+    
+    for col in base_categorical:
+        le = LabelEncoder()
+        df[col + '_encoded'] = le.fit_transform(df[col].astype(str))
+        le_dict[col] = le
             
-    # Add numerical features
-    numerical_cols = [
-        'TransferFileBytes', 'DataAge', 'DayOfWeek', 'TotalAttempts', 'AttemptNumber',
-        'Duration', 'TransferRate'
+    # Define Feature Sets
+    
+    # Common Numerical Features
+    common_numerical = [
+        'TransferFileBytes', 'DataAge', 'DayOfWeek', 'TotalAttempts', 'AttemptNumber', 'HourOfDay'
     ]
-    # Add sliding window features
+    # Add global sliding windows
     for w in [5, 10, 60]:
-        numerical_cols.append(f'TransfersStarted_Last{w}Min')
-        numerical_cols.append(f'TransferBytes_Last{w}Min')
-
-    for col in numerical_cols:
+        common_numerical.append(f'TransfersStarted_Last{w}Min')
+        common_numerical.append(f'TransferBytes_Last{w}Min')
+        
+    # Add per-entity sliding windows
+    entity_sliding_features = []
+    for w in [10, 60]:
+        for prefix in ['Site', 'Endpoint']:
+            s_col = f'{prefix}_Success_Last{w}Min'
+            f_col = f'{prefix}_Fail_Last{w}Min'
+            if s_col in df.columns:
+                entity_sliding_features.append(s_col)
+            if f_col in df.columns:
+                entity_sliding_features.append(f_col)
+                
+    # Fill missing numerical
+    all_numerical = common_numerical + entity_sliding_features + ['Duration', 'TransferRate']
+    for col in all_numerical:
         if col in df.columns:
-            df[col] = df[col].fillna(0) # Fill missing numerical with 0
-            features.append(col)
+            df[col] = df[col].fillna(0)
+
+    # 1. Predictive Model Features (Pre-transfer only)
+    # Exclude Duration, TransferRate, Error info
+    features_predictive = [c + '_encoded' for c in base_categorical] + common_numerical + entity_sliding_features
+    
+    # 2. Diagnostic Model Features (Includes outcomes like Duration, Rate)
+    # Still excluding explicit Error text to avoid triviality, but Duration/Rate are powerful proxies
+    features_diagnostic = features_predictive + ['Duration', 'TransferRate']
+    
+    # Filter features that actually exist
+    features_predictive = [f for f in features_predictive if f in df.columns]
+    features_diagnostic = [f for f in features_diagnostic if f in df.columns]
 
     target = 'AttemptSuccess'
     
@@ -221,34 +299,54 @@ def analyze_failures(data_input):
 
     # Convert target to int
     df[target] = df[target].astype(int)
-
-    X = df[features]
     y = df[target]
     
-    print(f"Features: {features}")
     print(f"Target distribution:\n{y.value_counts()}")
     
     if len(y.unique()) < 2:
         print("Target has only one class. Cannot train model.")
         return
 
-    # Train model
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42)
-    clf = RandomForestClassifier(n_estimators=100, random_state=42)
-    clf.fit(X_train, y_train)
+    # Train Predictive Model
+    print("\nTraining Predictive Model (Pre-transfer features)...")
+    X_pred = df[features_predictive]
+    X_train_p, X_test_p, y_train_p, y_test_p = train_test_split(X_pred, y, test_size=0.3, random_state=42)
+    clf_predictive = RandomForestClassifier(n_estimators=100, random_state=42)
+    clf_predictive.fit(X_train_p, y_train_p)
     
-    # Evaluate
-    y_pred = clf.predict(X_test)
-    report = classification_report(y_test, y_pred)
-    print("Model Evaluation:")
-    print(report)
+    print("Predictive Model Evaluation:")
+    print(classification_report(y_test_p, clf_predictive.predict(X_test_p)))
+
+    # Train Diagnostic Model
+    print("\nTraining Diagnostic Model (Full features)...")
+    X_diag = df[features_diagnostic]
+    X_train_d, X_test_d, y_train_d, y_test_d = train_test_split(X_diag, y, test_size=0.3, random_state=42)
+    clf_diagnostic = RandomForestClassifier(n_estimators=100, random_state=42)
+    clf_diagnostic.fit(X_train_d, y_train_d)
     
-    return clf, X_train, X_test, y_train, y_test, features, le_dict
-    importances = clf.feature_importances_
-    feature_importance = pd.DataFrame({'feature': features, 'importance': importances})
-    feature_importance = feature_importance.sort_values('importance', ascending=False)
-    print("\nFeature Importance:")
-    print(feature_importance)
+    print("Diagnostic Model Evaluation:")
+    print(classification_report(y_test_d, clf_diagnostic.predict(X_test_d)))
+    
+    # Return dictionary of results
+    return {
+        'predictive': {
+            'model': clf_predictive,
+            'X_train': X_train_p,
+            'X_test': X_test_p,
+            'features': features_predictive
+        },
+        'diagnostic': {
+            'model': clf_diagnostic,
+            'X_train': X_train_d,
+            'X_test': X_test_d,
+            'features': features_diagnostic
+        },
+        'y_train': y_train_p, # Same for both
+        'y_test': y_test_p,   # Same for both
+        'le_dict': le_dict,
+        'df': df # Return processed DF if needed
+    }
+
 
 if __name__ == "__main__":
     data_file = os.path.join("data", "ap40_sample.csv")

@@ -36,7 +36,18 @@ def main():
     print(f"Total records: {len(df)}")
     
     # Run analysis
-    clf, X_train, X_test, y_train, y_test, feature_names, le_dict = analyze_failures(df)
+    # clf, X_train, X_test, y_train, y_test, feature_names, le_dict = analyze_failures(df)
+    results = analyze_failures(df)
+    
+    # Use Diagnostic model for SHAP
+    diag = results['diagnostic']
+    clf = diag['model']
+    X_train = diag['X_train']
+    X_test = diag['X_test']
+    feature_names = diag['features']
+    y_train = results['y_train']
+    y_test = results['y_test']
+    le_dict = results['le_dict']
     
     # SHAP Analysis
     print("Running SHAP analysis...")
