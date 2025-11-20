@@ -4,3 +4,6 @@ scikit-learn
 openai
 python-dotenv
 agent-framework-azure-ai --pre
+shap
+matplotlib
+numpy
