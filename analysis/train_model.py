@@ -29,7 +29,7 @@ def analyze_failures(data_input):
     categorical_cols = [
         'Endpoint', 'MachineAttrGLIDEIN_ResourceName', 'MachineAttrGLIDEIN_Site', 
         'TransferProtocol', 'ServerVersion', 'Owner', 'ProjectName', 'TransferDirection',
-        'PelicanClientVersion', 'Host', 'IsRetryable'
+        'PelicanClientVersion', 'Host'
     ]
     
     for col in categorical_cols:
@@ -43,10 +43,6 @@ def analyze_failures(data_input):
         df['Host'] = df['MachineAttrName'].astype(str).apply(lambda x: x.split('@')[-1] if '@' in x else x)
     else:
         df['Host'] = 'Unknown'
-
-    # Ensure IsRetryable is treated as string for encoding
-    if 'IsRetryable' in df.columns:
-        df['IsRetryable'] = df['IsRetryable'].astype(str)
             
     # 1. Time-based features
     if 'TransferEndTime' in df.columns:
