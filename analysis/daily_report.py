@@ -90,6 +90,14 @@ def get_failure_rates(df, group_col, min_attempts=100):
     return stats.sort_values('failure_rate', ascending=False).head(5).to_dict('index')
 
 def generate_ai_prompt(stats, feature_ranking, failure_rates, site_breakdown, endpoint_breakdown, operator_errors, user_errors, report_dict=None, model_insights="", top_failure_context=""):
+    # Load error advice
+    error_advice = ""
+    try:
+        with open("error_advice.txt", "r") as f:
+            error_advice = f.read()
+    except Exception as e:
+        print(f"Could not read error_advice.txt: {e}")
+
     prompt = f"""
 You are an expert Site Reliability Engineer (SRE) and Data Analyst. 
 I need you to write a daily report on OSDF transfer failures for the last 24 hours.
@@ -107,10 +115,7 @@ These are the components with the highest failure rates (minimum 100 attempts).
 Focus on these as they indicate systemic issues rather than just high volume.
 **Prioritize discussing hotspots that have BOTH high failure rates AND high transfer volumes.**
 
-Here's some advice on specific errors:
-- DNS errors are never a problem with the endpoint unless they are present across 6 or more sites and affecting a high volume of transfers. In such cases, suggest checking DNS resolution at the endpoint side.
-  Otherwise, they are going to be a misconfiguration of the source site.
-- 404 errors are almost always due to user misconfiguration (wrong path) or files that do not exist. They are not operator-fixable unless there is a massive volume of 404s across many sites/endpoints, indicating a systemic issue.
+{error_advice}
 
 **Top Failing Endpoints (by Rate):**
 """

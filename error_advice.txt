@@ -1,0 +1,4 @@
+Here's some advice on specific errors:
+- DNS errors are never a problem with the endpoint unless they are present across 6 or more sites and affecting a high volume of transfers. In such cases, suggest checking DNS resolution at the endpoint side.
+  Otherwise, they are going to be a misconfiguration of the source site.
+- 404 errors are almost always due to user misconfiguration (wrong path) or files that do not exist. They are not operator-fixable unless there is a massive volume of 404s across many sites/endpoints, indicating a systemic issue.

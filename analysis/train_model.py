@@ -180,9 +180,13 @@ def analyze_failures(data_input):
         # but the value should be identical for duplicates (since they share the same "past"),
         # we can drop duplicates in the result before merging.
         
-        entities = ['MachineAttrGLIDEIN_Site', 'Endpoint']
+        entities = ['MachineAttrGLIDEIN_Site', 'Endpoint', 'TransferPathCluster']
         # Map column names to shorter prefixes
-        entity_prefixes = {'MachineAttrGLIDEIN_Site': 'Site', 'Endpoint': 'Endpoint'}
+        entity_prefixes = {
+            'MachineAttrGLIDEIN_Site': 'Site', 
+            'Endpoint': 'Endpoint',
+            'TransferPathCluster': 'Path'
+        }
         
         for entity in entities:
             if entity not in df.columns:
@@ -248,7 +252,7 @@ def analyze_failures(data_input):
     
     # Common Numerical Features
     common_numerical = [
-        'TransferFileBytes', 'DataAge', 'DayOfWeek', 'TotalAttempts', 'AttemptNumber', 'HourOfDay'
+        'TransferFileBytes', 'DataAge', 'DayOfWeek', 'AttemptNumber', 'HourOfDay'
     ]
     # Add global sliding windows
     for w in [5, 10, 60]:
@@ -258,7 +262,7 @@ def analyze_failures(data_input):
     # Add per-entity sliding windows
     entity_sliding_features = []
     for w in [10, 60]:
-        for prefix in ['Site', 'Endpoint']:
+        for prefix in ['Site', 'Endpoint', 'Path']:
             s_col = f'{prefix}_Success_Last{w}Min'
             f_col = f'{prefix}_Fail_Last{w}Min'
             if s_col in df.columns:
@@ -267,18 +271,18 @@ def analyze_failures(data_input):
                 entity_sliding_features.append(f_col)
                 
     # Fill missing numerical
-    all_numerical = common_numerical + entity_sliding_features + ['Duration', 'TransferRate']
+    all_numerical = common_numerical + entity_sliding_features + ['Duration', 'TransferRate', 'TotalAttempts']
     for col in all_numerical:
         if col in df.columns:
             df[col] = df[col].fillna(0)
 
     # 1. Predictive Model Features (Pre-transfer only)
-    # Exclude Duration, TransferRate, Error info
+    # Exclude Duration, TransferRate, Error info, TotalAttempts
     features_predictive = [c + '_encoded' for c in base_categorical] + common_numerical + entity_sliding_features
     
     # 2. Diagnostic Model Features (Includes outcomes like Duration, Rate)
     # Still excluding explicit Error text to avoid triviality, but Duration/Rate are powerful proxies
-    features_diagnostic = features_predictive + ['Duration', 'TransferRate']
+    features_diagnostic = features_predictive + ['Duration', 'TransferRate', 'TotalAttempts']
     
     # Filter features that actually exist
     features_predictive = [f for f in features_predictive if f in df.columns]
