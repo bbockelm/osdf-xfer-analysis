@@ -247,12 +247,21 @@ def analyze_failures(data_input):
         le = LabelEncoder()
         df[col + '_encoded'] = le.fit_transform(df[col].astype(str))
         le_dict[col] = le
+
+    # Add noise to TransferFileBytes for predictive model to avoid overfitting to specific file sizes
+    if 'TransferFileBytes' in df.columns:
+        # Add random noise +/- 5%
+        noise = np.random.uniform(0.95, 1.05, size=len(df))
+        df['TransferFileBytes_Noisy'] = df['TransferFileBytes'] * noise
+        df['TransferFileBytes_Noisy'] = df['TransferFileBytes_Noisy'].fillna(0)
+    else:
+        df['TransferFileBytes_Noisy'] = 0
             
     # Define Feature Sets
     
     # Common Numerical Features
     common_numerical = [
-        'TransferFileBytes', 'DataAge', 'DayOfWeek', 'AttemptNumber', 'HourOfDay'
+        'DataAge', 'DayOfWeek', 'AttemptNumber', 'HourOfDay'
     ]
     # Add global sliding windows
     for w in [5, 10, 60]:
@@ -271,18 +280,20 @@ def analyze_failures(data_input):
                 entity_sliding_features.append(f_col)
                 
     # Fill missing numerical
-    all_numerical = common_numerical + entity_sliding_features + ['Duration', 'TransferRate', 'TotalAttempts']
+    all_numerical = common_numerical + entity_sliding_features + ['Duration', 'TransferRate', 'TotalAttempts', 'TransferFileBytes', 'TransferFileBytes_Noisy']
     for col in all_numerical:
         if col in df.columns:
             df[col] = df[col].fillna(0)
 
     # 1. Predictive Model Features (Pre-transfer only)
     # Exclude Duration, TransferRate, Error info, TotalAttempts
-    features_predictive = [c + '_encoded' for c in base_categorical] + common_numerical + entity_sliding_features
+    # Use Noisy File Bytes
+    features_predictive = [c + '_encoded' for c in base_categorical] + common_numerical + entity_sliding_features + ['TransferFileBytes_Noisy']
     
     # 2. Diagnostic Model Features (Includes outcomes like Duration, Rate)
     # Still excluding explicit Error text to avoid triviality, but Duration/Rate are powerful proxies
-    features_diagnostic = features_predictive + ['Duration', 'TransferRate', 'TotalAttempts']
+    # Use Real File Bytes
+    features_diagnostic = [c + '_encoded' for c in base_categorical] + common_numerical + entity_sliding_features + ['TransferFileBytes', 'Duration', 'TransferRate', 'TotalAttempts']
     
     # Filter features that actually exist
     features_predictive = [f for f in features_predictive if f in df.columns]

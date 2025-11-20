@@ -592,6 +592,7 @@ def get_readable_feature_name(name):
         'ErrorCategory_encoded': 'Error Category',
         'CleanedError_encoded': 'Error Message',
         'TransferFileBytes': 'File Size',
+        'TransferFileBytes_Noisy': 'File Size (Noisy)',
         'DataAge': 'Data Age',
         'DayOfWeek': 'Day of Week',
         'TotalAttempts': 'Total Attempts',
