@@ -212,15 +212,19 @@ I have categorized the top errors into two groups:
 
     if model_insights:
         prompt += f"""
-### Model Insights: Risky Attributes
-The model identified the following specific attribute values as having the highest risk (failure rate), based on the top predictive features:
+### Model Findings: Significant Predictors of Failure
+The machine learning model analyzed the transfers to identify the most significant predictors of failure.
+Below are the specific attribute values (and combinations) that are most strongly associated with failures.
+**Use these specific values to provide targeted recommendations.**
+
 {model_insights}
 """
 
     if report_dict:
         prompt += f"""
 ### Model Performance
-- **Accuracy**: {stats['model_accuracy']:.2f}
+- **Predictive Model Accuracy (Pre-transfer)**: {stats.get('pred_accuracy', 'N/A')}
+- **Diagnostic Model Accuracy**: {stats['model_accuracy']:.2f}
 - **Precision (Failures)**: {report_dict['0']['precision']:.2f}
 - **Recall (Failures)**: {report_dict['0']['recall']:.2f}
 """
@@ -240,6 +244,7 @@ The model identified the following specific attribute values as having the highe
 Please write a professional daily report in Markdown format.
 1. **Executive Summary**: Briefly summarize the health of the system (success rate, total volume).
 2. **Major Incidents & Hotspots**: Use the "High Failure Rates" data to identify sites or endpoints that are unreliable. **Emphasize hotspots with a large number of transfers.**
+    *   **CRITICAL**: Use the "Model Findings" section to identify specific combinations (e.g., Site X + Project Y) that are problematic. Mention these specific pairs in your analysis.
     *   For each hotspot, suggest **specific topics for further debugging** based on the "Highly Correlated Attributes" (e.g., if 90% of failures are from one Project, suggest checking that Project's credentials or usage pattern).
     *   Avoid generic advice like "investigate issues". Be specific based on the data provided.
 3. **Failure Details**: For the top failing sites and endpoints identified in the "Deep Dive" sections, provide a summary of the failure modes.
@@ -597,13 +602,28 @@ def get_readable_feature_name(name):
     }
     return mapping.get(name, name)
 
-def get_model_insights(df, feature_ranking, top_n=3):
+def get_model_insights(df, feature_ranking, top_n=5):
     insights = ""
+    
+    # 1. Single Feature Analysis
+    top_categorical = []
+    
     for feature_name, importance in feature_ranking[:top_n]:
         # feature_name is like 'ProjectName_encoded'
         original_col = feature_name.replace('_encoded', '')
         
         if original_col in df.columns:
+            # Track categorical features for interaction analysis later
+            # Check if it's actually categorical (object or low cardinality int)
+            is_categorical = False
+            if df[original_col].dtype == 'object':
+                is_categorical = True
+            elif len(df[original_col].unique()) < 50:
+                is_categorical = True
+                
+            if is_categorical and original_col not in top_categorical:
+                top_categorical.append(original_col)
+
             # Calculate failure rates for this column
             if 'AttemptSuccess' not in df.columns:
                 continue
@@ -622,6 +642,30 @@ def get_model_insights(df, feature_ranking, top_n=3):
                 insights += f"\n**{original_col}** (Importance: {importance:.4f}):\n"
                 for val, row in risky_values.iterrows():
                     insights += f"- {val}: {row['rate']:.1f}% failure rate ({row['failures']}/{row['count']})\n"
+
+    # 2. Pairwise Interaction Analysis (Top 2 Categorical Features)
+    if len(top_categorical) >= 2:
+        col1 = top_categorical[0]
+        col2 = top_categorical[1]
+        
+        insights += f"\n**High Risk Combinations ({col1} + {col2})**:\n"
+        
+        try:
+            stats = df.groupby([col1, col2])['AttemptSuccess'].agg(['count', 'sum'])
+            stats['failures'] = stats['count'] - stats['sum']
+            stats['rate'] = (stats['failures'] / stats['count']) * 100
+            
+            # Filter for significant volume
+            stats = stats[stats['count'] > 20]
+            
+            # Sort by rate
+            risky_pairs = stats.sort_values('rate', ascending=False).head(5)
+            
+            for (val1, val2), row in risky_pairs.iterrows():
+                insights += f"- {val1} & {val2}: {row['rate']:.1f}% failure rate ({row['failures']}/{row['count']})\n"
+        except Exception as e:
+            print(f"Error calculating pairwise insights: {e}")
+
     return insights
 
 def get_top_attribute(df, col):
@@ -735,7 +779,7 @@ def main():
         
         # Get Model Insights (Risky Attributes)
         model_insights = get_model_insights(df_24h, feature_ranking)
-        model_insights += f"\n\n**Predictive Model Accuracy (Pre-transfer features only):** {pred_acc:.2%}"
+        # model_insights += f"\n\n**Predictive Model Accuracy (Pre-transfer features only):** {pred_acc:.2%}"
         
         # Generate SHAP plots
         # shap_plots = generate_shap_plots(clf, X_train, feature_names, failed_df)
@@ -753,7 +797,8 @@ def main():
         'failures': failures,
         'success_rate': success_rate,
         'top_categories': top_categories,
-        'model_accuracy': accuracy
+        'model_accuracy': accuracy,
+        'pred_accuracy': f"{pred_acc:.2%}" if 'pred_acc' in locals() else "N/A"
     }
 
     # Generate Prompt
